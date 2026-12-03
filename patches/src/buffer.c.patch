@@ -1,0 +1,93 @@
+diff --git a/src/buffer.c b/src/buffer.c
+index 12a0579..c0a24a9 100644
+--- a/src/buffer.c
++++ b/src/buffer.c
+@@ -21,6 +21,10 @@
+ 
+ #include <system.h>
+ 
++#ifdef __MVS__
++#include <zos-io.h>
++#endif
++
+ #include <signal.h>
+ 
+ #include <closeout.h>
+@@ -437,6 +441,11 @@ open_compressed_archive (void)
+   if (archive == -1)
+     return archive;
+ 
++#ifdef __MVS__
++  /* The archive is binary; disable auto-conversion before probing.  */
++  __disableautocvt (archive);
++#endif
++
+   if (!multi_volume_option)
+     {
+       if (!use_compress_program_option)
+@@ -770,6 +779,9 @@ _open_archive (enum access_mode wanted_access)
+             enum compress_type type;
+ 
+             archive = STDIN_FILENO;
++#ifdef __MVS__
++            __disableautocvt (archive);
++#endif
+             type = check_compressed_archive (&shortfile);
+             if (type != ct_tar && type != ct_none)
+               FATAL_ERROR ((0, 0,
+@@ -821,6 +833,11 @@ _open_archive (enum access_mode wanted_access)
+                            O_RDWR | O_CREAT | O_BINARY,
+                            MODE_RW, rsh_command_option);
+ 
++#ifdef __MVS__
++        if (0 <= archive)
++          __disableautocvt (archive);
++#endif
++
+         switch (check_compressed_archive (NULL))
+           {
+           case ct_none:
+@@ -836,6 +853,30 @@ _open_archive (enum access_mode wanted_access)
+ 
+   get_archive_status (wanted_access, backed_up_flag);
+ 
++#ifdef __MVS__
++  /* Archives contain binary data.  zoslib tags newly-created files as
++     ASCII text (CCSID 819) by default, which makes EBCDIC programs such
++     as /bin/tar run the data through auto-conversion and corrupt it.
++     Disable auto-conversion for this descriptor and, when we own the
++     archive, persist a binary tag so other tools read it raw too.  */
++  if (0 <= archive)
++    {
++      __disableautocvt (archive);
++      /* Compressed output is written by the compressor child, which tags
++         the actual file (see system.c).  For --delete from stdin, the
++         output is stdout, handled below, and stdin must not be retagged.  */
++      if ((wanted_access == ACCESS_WRITE || wanted_access == ACCESS_UPDATE)
++          && !use_compress_program_option
++          && !(write_archive_to_stdout && archive == STDIN_FILENO))
++        __setfdbinary (archive);
++    }
++  if (write_archive_to_stdout)
++    {
++      __disableautocvt (STDOUT_FILENO);
++      __setfdbinary (STDOUT_FILENO);
++    }
++#endif
++
+   switch (wanted_access)
+     {
+     case ACCESS_READ:
+@@ -1376,6 +1417,12 @@ new_volume (enum access_mode mode)
+       goto tryagain;
+     }
+ 
++#ifdef __MVS__
++  __disableautocvt (archive);
++  if (mode == ACCESS_WRITE || mode == ACCESS_UPDATE || verify_option)
++    __setfdbinary (archive);
++#endif
++
+   get_archive_status (mode, false);
+ 
+   return true;

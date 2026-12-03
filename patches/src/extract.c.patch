@@ -1,0 +1,187 @@
+diff --git a/src/extract.c b/src/extract.c
+index 314d8bc..77c679f 100644
+--- a/src/extract.c
++++ b/src/extract.c
+@@ -27,6 +27,12 @@
+ #include <priv-set.h>
+ #include <root-uid.h>
+ #include <utimens.h>
++#include <termios.h>
++
++#ifdef __MVS__
++#include <fcntl.h>
++#include <zos-io.h>
++#endif
+ 
+ #include "common.h"
+ 
+@@ -384,6 +390,58 @@ check_time (char const *file_name, struct timespec t)
+    If INTERDIR, this is an intermediate directory.
+    ATFLAG specifies the flag to use when statting the file.  */
+ 
++#ifdef __MVS__
++/* Determine the file tag to restore for a member.  Returns false for
++   non-regular files.  A missing tag means "non-z/OS file" and defaults
++   to ASCII text; an explicit ZOS.ccsid/ZOS.txtflag value of 0 is kept
++   as an untagged file.  */
++static bool
++zos_member_tag (struct tar_stat_info const *st, char typeflag,
++                unsigned short *ccsid, unsigned int *txtflag)
++{
++  if (!(typeflag == REGTYPE || typeflag == AREGTYPE || typeflag == CONTTYPE))
++    return false;
++
++  if (st->zos_tag_present || st->zos_ccsid != 0 || st->zos_txtflag != 0)
++    {
++      *ccsid = st->zos_ccsid;
++      *txtflag = st->zos_txtflag;
++    }
++  else
++    {
++      *ccsid = 819;  /* ISO8859-1 */
++      *txtflag = 1;  /* Text file */
++    }
++  return true;
++}
++
++/* Set both fields of a z/OS file tag.  */
++static void
++zos_set_tag (int fd, char const *file_name, unsigned short ccsid,
++             unsigned int txtflag)
++{
++  attrib_t attr;
++
++  memset (&attr, 0, sizeof (attr));
++  attr.att_filetagchg = 1;
++  attr.att_filetag.ft_ccsid = ccsid;
++  attr.att_filetag.ft_txtflag = txtflag;
++
++  if (fd >= 0)
++    {
++      if (__fchattr (fd, &attr, sizeof (attr)) != 0)
++        ERROR ((0, errno, _("%s: Cannot set file tag attributes"),
++                quotearg_colon (file_name)));
++    }
++  else
++    {
++      if (__chattr (file_name, &attr, sizeof (attr)) != 0)
++        ERROR ((0, errno, _("%s: Cannot set file tag attributes"),
++                quotearg_colon (file_name)));
++    }
++}
++#endif
++
+ static void
+ set_stat (char const *file_name,
+ 	  struct tar_stat_info const *st,
+@@ -443,6 +501,75 @@ set_stat (char const *file_name,
+   xattrs_xattrs_set (st, file_name, typeflag, 1);
+   xattrs_acls_set (st, file_name, typeflag);
+   xattrs_selinux_set (st, file_name, typeflag);
++
++#ifdef __MVS__
++  /* Restore z/OS file tag attributes */
++  {
++    unsigned short ccsid;
++    unsigned int txtflag;
++
++    if (zos_member_tag (st, typeflag, &ccsid, &txtflag))
++      zos_set_tag (fd, file_name, ccsid, txtflag);
++
++    /* Apply genvalue bits if present - only for regular files */
++    if (st->zos_genvalue != 0
++        && (typeflag == REGTYPE || typeflag == AREGTYPE || typeflag == CONTTYPE))
++      {
++        attrib_t pbits;
++        memset (&pbits, 0, sizeof (pbits));
++
++        /* Set individual genvalue bits based on the RPM pattern */
++        if (st->zos_genvalue & __ST_APF_AUTH)
++          {
++            pbits.att_apfauthmask = 1;
++            pbits.att_apfauth = 1;
++            pbits.att_setgen = 1;
++          }
++        if (st->zos_genvalue & __ST_PROG_CTL)
++          {
++            pbits.att_progctlmask = 1;
++            pbits.att_progctl = 1;
++            pbits.att_setgen = 1;
++          }
++        if (st->zos_genvalue & __ST_NO_SHAREAS)
++          {
++            pbits.att_noshareasmask = 1;
++            pbits.att_noshareas = 1;
++            pbits.att_setgen = 1;
++          }
++        if (st->zos_genvalue & __ST_SHARE_LIB)
++          {
++            pbits.att_sharelibmask = 1;
++            pbits.att_sharelib = 1;
++            pbits.att_setgen = 1;
++          }
++
++        /* Use w_ioctl to get the full path from fd if available */
++        char *chattr_path = NULL;
++        char fd_path_buf[_XOPEN_PATH_MAX];
++
++        if (fd >= 0)
++          {
++            int rc = w_ioctl (fd, _IOCC_GPN, _XOPEN_PATH_MAX, fd_path_buf);
++            if (rc == 0)
++              {
++                __e2a_l (fd_path_buf, _XOPEN_PATH_MAX);
++                chattr_path = fd_path_buf;
++              }
++          }
++
++        /* Fall back to file_name if we couldn't get path from fd */
++        if (chattr_path == NULL)
++          chattr_path = (char *) file_name;
++
++        if (__chattr (chattr_path, &pbits, sizeof (pbits)) != 0)
++          {
++            ERROR ((0, errno, _("%s: Cannot set genvalue attributes"),
++                    quotearg_colon (file_name)));
++          }
++      }
++  }
++#endif
+ }
+ 
+ /* Find the direct ancestor of FILE_NAME in the delayed_set_stat list.
+@@ -1299,6 +1426,34 @@ extract_file (char *file_name, int typeflag)
+     }
+ 
+   mv_begin_read (&current_stat_info);
++
++#ifdef __MVS__
++  /* Set the output file's tag before writing its contents.  The z/OS
++     auto-conversion machinery uses the tag of the file at write time to
++     decide whether the archived data must be converted.  Restore both
++     fields so a CCSID with txtflag 0 is written as raw binary data.  */
++  if (!to_stdout_option && !to_command_option && fd >= 0)
++    {
++      unsigned short ccsid;
++      unsigned int txtflag;
++
++      if (zos_member_tag (&current_stat_info, typeflag, &ccsid, &txtflag))
++        {
++          if (txtflag)
++            {
++              unsigned short c = ccsid ? ccsid : 819;
++              if (__chgfdccsid (fd, c) != 0)
++                ERROR ((0, errno, _("%s: Cannot set file tag attributes"),
++                        quotearg_colon (file_name)));
++            }
++          else
++            {
++              zos_set_tag (fd, file_name, ccsid, 0);
++              __disableautocvt (fd);
++            }
++        }
++    }
++#endif
+   if (current_stat_info.is_sparse)
+     sparse_extract_file (fd, &current_stat_info, &size);
+   else

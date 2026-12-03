@@ -1,0 +1,109 @@
+diff --git a/src/system.c b/src/system.c
+index 93fff88..e09d4c9 100644
+--- a/src/system.c
++++ b/src/system.c
+@@ -19,6 +19,11 @@
+ #include <system-ioctl.h>
+ 
+ #include "common.h"
++
++#ifdef __MVS__
++#include <zos-io.h>
++#endif
++
+ #include <priv-set.h>
+ #include <rmt.h>
+ #include <signal.h>
+@@ -361,6 +366,9 @@ sys_child_open_for_compress (void)
+ 
+       archive = parent_pipe[PWRITE];
+       xclose (parent_pipe[PREAD]);
++#ifdef __MVS__
++      __disableautocvt (archive);
++#endif
+       return child_pid;
+     }
+ 
+@@ -396,8 +404,19 @@ sys_child_open_for_compress (void)
+ 	      errno = saved_errno;
+ 	      open_fatal (archive_name_array[0]);
+ 	    }
++#ifdef __MVS__
++	  __disableautocvt (archive);
++	  __setfdbinary (archive);
++#endif
+ 	  xdup2 (archive, STDOUT_FILENO);
+ 	}
++      else
++	{
++#ifdef __MVS__
++	  __disableautocvt (STDOUT_FILENO);
++	  __setfdbinary (STDOUT_FILENO);
++#endif
++	}
+       priv_set_restore_linkdir ();
+       xexec (use_compress_program_option);
+     }
+@@ -415,6 +434,9 @@ sys_child_open_for_compress (void)
+ 
+       xdup2 (child_pipe[PWRITE], STDOUT_FILENO);
+       xclose (child_pipe[PREAD]);
++#ifdef __MVS__
++      __disableautocvt (STDOUT_FILENO);
++#endif
+       priv_set_restore_linkdir ();
+       xexec (use_compress_program_option);
+     }
+@@ -435,6 +457,11 @@ sys_child_open_for_compress (void)
+ 	open_fatal (archive_name_array[0]);
+     }
+ 
++#ifdef __MVS__
++  __disableautocvt (archive);
++  __setfdbinary (archive);
++#endif
++
+   /* Let's read out of the stdin pipe and write an archive.  */
+ 
+   while (1)
+@@ -540,6 +567,9 @@ sys_child_open_for_uncompress (void)
+ 
+       archive = parent_pipe[PREAD];
+       xclose (parent_pipe[PWRITE]);
++#ifdef __MVS__
++      __disableautocvt (archive);
++#endif
+       return child_pid;
+     }
+ 
+@@ -566,6 +596,9 @@ sys_child_open_for_uncompress (void)
+       archive = open (archive_name_array[0], O_RDONLY | O_BINARY, MODE_RW);
+       if (archive < 0)
+ 	open_fatal (archive_name_array[0]);
++#ifdef __MVS__
++      __disableautocvt (archive);
++#endif
+       xdup2 (archive, STDIN_FILENO);
+       priv_set_restore_linkdir ();
+       run_decompress_program ();
+@@ -584,6 +617,9 @@ sys_child_open_for_uncompress (void)
+ 
+       xdup2 (child_pipe[PREAD], STDIN_FILENO);
+       xclose (child_pipe[PWRITE]);
++#ifdef __MVS__
++      __disableautocvt (STDIN_FILENO);
++#endif
+       priv_set_restore_linkdir ();
+       run_decompress_program ();
+     }
+@@ -604,6 +640,10 @@ sys_child_open_for_uncompress (void)
+   if (archive < 0)
+     open_fatal (archive_name_array[0]);
+ 
++#ifdef __MVS__
++  __disableautocvt (archive);
++#endif
++
+   /* Let's read the archive and pipe it into stdout.  */
+ 
+   while (1)
