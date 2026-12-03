@@ -1,5 +1,5 @@
 diff --git a/src/buffer.c b/src/buffer.c
-index 12a0579..a72326d 100644
+index 12a0579..c0a24a9 100644
 --- a/src/buffer.c
 +++ b/src/buffer.c
 @@ -21,6 +21,10 @@
@@ -47,7 +47,7 @@ index 12a0579..a72326d 100644
          switch (check_compressed_archive (NULL))
            {
            case ct_none:
-@@ -836,6 +853,20 @@ _open_archive (enum access_mode wanted_access)
+@@ -836,6 +853,30 @@ _open_archive (enum access_mode wanted_access)
  
    get_archive_status (wanted_access, backed_up_flag);
  
@@ -60,15 +60,25 @@ index 12a0579..a72326d 100644
 +  if (0 <= archive)
 +    {
 +      __disableautocvt (archive);
-+      if (wanted_access == ACCESS_WRITE || wanted_access == ACCESS_UPDATE)
++      /* Compressed output is written by the compressor child, which tags
++         the actual file (see system.c).  For --delete from stdin, the
++         output is stdout, handled below, and stdin must not be retagged.  */
++      if ((wanted_access == ACCESS_WRITE || wanted_access == ACCESS_UPDATE)
++          && !use_compress_program_option
++          && !(write_archive_to_stdout && archive == STDIN_FILENO))
 +        __setfdbinary (archive);
++    }
++  if (write_archive_to_stdout)
++    {
++      __disableautocvt (STDOUT_FILENO);
++      __setfdbinary (STDOUT_FILENO);
 +    }
 +#endif
 +
    switch (wanted_access)
      {
      case ACCESS_READ:
-@@ -1376,6 +1407,12 @@ new_volume (enum access_mode mode)
+@@ -1376,6 +1417,12 @@ new_volume (enum access_mode mode)
        goto tryagain;
      }
  

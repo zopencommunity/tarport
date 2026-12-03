@@ -1,23 +1,56 @@
 diff --git a/src/create.c b/src/create.c
-index d20178c..33bb680 100644
+index d20178c..920e50e 100644
 --- a/src/create.c
 +++ b/src/create.c
-@@ -361,6 +361,14 @@ gid_substitute (bool *negative)
+@@ -358,9 +358,31 @@ gid_substitute (bool *negative)
+   return r;
+ }
+ 
++#ifdef __MVS__
++/* Unprivileged fallback for IDs that do not fit in v7/ustar headers.  */
++static gid_t
++zos_gid_substitute (uintmax_t maxval)
++{
++  bool negative;
++  gid_t r = gid_substitute (&negative);
++
++  if (negative || r == 0 || (uintmax_t) r > maxval)
++    r = 65534;  /* conventional "nobody" gid */
++  return r;
++}
++#endif
++
  static bool
  gid_to_chars (gid_t v, char *p, size_t s)
  {
 +#ifdef __MVS__
 +  /* z/OS gid values frequently exceed the 7-octal-digit field available in
-+     v7 and ustar headers.  Substituting a representable value keeps the
-+     archive usable instead of failing the whole operation.  */
++     v7 and ustar headers.  Map them to an unprivileged ID instead of root;
++     start_header clears setuid/setgid in that case.  */
 +  if ((archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
 +      && (uintmax_t) v > MAX_VAL_WITH_DIGITS (s - 1, LG_8))
-+    v = 0;
++    v = zos_gid_substitute (MAX_VAL_WITH_DIGITS (s - 1, LG_8));
 +#endif
    return to_chars (v < 0, (uintmax_t) v, sizeof v, gid_substitute, p, s, "gid_t");
  }
  
-@@ -447,6 +455,12 @@ uid_substitute (bool *negative)
+@@ -444,9 +466,28 @@ uid_substitute (bool *negative)
+   return r;
+ }
+ 
++#ifdef __MVS__
++static uid_t
++zos_uid_substitute (uintmax_t maxval)
++{
++  bool negative;
++  uid_t r = uid_substitute (&negative);
++
++  if (negative || r == 0 || (uintmax_t) r > maxval)
++    r = 65534;  /* conventional "nobody" uid */
++  return r;
++}
++#endif
++
  static bool
  uid_to_chars (uid_t v, char *p, size_t s)
  {
@@ -25,12 +58,44 @@ index d20178c..33bb680 100644
 +  /* See gid_to_chars.  */
 +  if ((archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
 +      && (uintmax_t) v > MAX_VAL_WITH_DIGITS (s - 1, LG_8))
-+    v = 0;
++    v = zos_uid_substitute (MAX_VAL_WITH_DIGITS (s - 1, LG_8));
 +#endif
    return to_chars (v < 0, (uintmax_t) v, sizeof v, uid_substitute, p, s, "uid_t");
  }
  
-@@ -895,6 +909,20 @@ start_header (struct tar_stat_info *st)
+@@ -785,10 +826,27 @@ start_header (struct tar_stat_info *st)
+      above, thus making GNU tar both a universal donor and a universal
+      acceptor for Paul's test.  */
+ 
+-  if (archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
+-    MODE_TO_CHARS (st->stat.st_mode & MODE_ALL, header->header.mode);
+-  else
+-    MODE_TO_CHARS (st->stat.st_mode, header->header.mode);
++  {
++    mode_t mode = st->stat.st_mode;
++
++#ifdef __MVS__
++    /* Do not preserve setuid/setgid when an unrepresentable owner or
++       group is remapped to an unprivileged ID.  */
++    if (archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
++      {
++        uintmax_t maxid = MAX_VAL_WITH_DIGITS (sizeof header->header.uid - 1,
++                                               LG_8);
++        if ((uintmax_t) st->stat.st_uid > maxid
++            || (uintmax_t) st->stat.st_gid > maxid)
++          mode &= ~(S_ISUID | S_ISGID);
++      }
++#endif
++
++    if (archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
++      MODE_TO_CHARS (mode & MODE_ALL, header->header.mode);
++    else
++      MODE_TO_CHARS (mode, header->header.mode);
++  }
+ 
+   {
+     uid_t uid = st->stat.st_uid;
+@@ -895,6 +953,20 @@ start_header (struct tar_stat_info *st)
  	TIME_TO_CHARS (st->ctime.tv_sec, header->oldgnu_header.ctime);
        }
  
@@ -51,7 +116,7 @@ index d20178c..33bb680 100644
    header->header.typeflag = archive_format == V7_FORMAT ? AREGTYPE : REGTYPE;
  
    switch (archive_format)
-@@ -1687,6 +1715,13 @@ dump_file0 (struct tar_stat_info *st, char const *name, char const *p)
+@@ -1687,6 +1759,13 @@ dump_file0 (struct tar_stat_info *st, char const *name, char const *p)
    st->mtime = get_stat_mtime (&st->stat);
    st->ctime = get_stat_ctime (&st->stat);
  
