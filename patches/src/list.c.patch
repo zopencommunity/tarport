@@ -1,15 +1,18 @@
 diff --git a/src/list.c b/src/list.c
-index 4e73819..b273f31 100644
+index e9a6815..95a74ed 100644
 --- a/src/list.c
 +++ b/src/list.c
-@@ -164,6 +164,35 @@ transform_stat_info (int typeflag, struct tar_stat_info *stat_info)
+@@ -163,6 +163,49 @@ transform_stat_info (int typeflag, struct tar_stat_info *stat_info)
+ }
  
  /* Main loop for reading an archive.  */
- 
++
 +#ifdef __MVS__
 +/* Some IBM tar extended formats (USTAR with -X and OS390 with -S) store
 +   bookkeeping entries interleaved with the real members.  They are not
 +   regular archive members and should be skipped while reading.  */
++#define ZOS_IBM_SUMMARY_PREFIX "/tmp/IBMOS390_USTAR_SUMMARY_"
++
 +static bool zos_ibm_summary_seen;
 +
 +static bool
@@ -17,12 +20,23 @@ index 4e73819..b273f31 100644
 +{
 +  char typeflag = current_header->header.typeflag;
 +  char const *name = current_stat_info.file_name;
++  char const *magic = current_header->header.magic;
 +
-+  if ((typeflag == 'S' || typeflag == 'T')
-+      && name && strstr (name, "IBMOS390_USTAR_SUMMARY") != NULL)
++  if (typeflag == 'S' || typeflag == 'T')
 +    {
-+      zos_ibm_summary_seen = true;
-+      return true;
++      /* IBM's extended ustar/os390 formats use the ustar or os390 magic.
++         GNU sparse members also use type 'S', but with the oldgnu magic,
++         so require the IBM magic and the exact IBM summary prefix.  */
++      bool ibm_format = (strcmp (magic, TMAGIC) == 0
++                         || strcmp (magic, "os390") == 0);
++      bool ibm_name = (name != NULL
++                       && strncmp (name, ZOS_IBM_SUMMARY_PREFIX,
++                                   sizeof ZOS_IBM_SUMMARY_PREFIX - 1) == 0);
++      if (ibm_format && ibm_name)
++        {
++          zos_ibm_summary_seen = true;
++          return true;
++        }
 +    }
 +
 +  /* IBM's extended formats append an empty-name member right before the
@@ -38,17 +52,18 @@ index 4e73819..b273f31 100644
  void
  read_and (void (*do_something) (void))
  {
-@@ -174,6 +203,9 @@ read_and (void (*do_something) (void))
+@@ -173,6 +216,10 @@ read_and (void (*do_something) (void))
    base64_init ();
    name_gather ();
  
 +#ifdef __MVS__
 +  zos_ibm_summary_seen = false;
 +#endif
- 
++
    open_archive (ACCESS_READ);
    do
-@@ -195,6 +227,13 @@ read_and (void (*do_something) (void))
+     {
+@@ -193,6 +240,13 @@ read_and (void (*do_something) (void))
  	     Ensure incoming names are null terminated.  */
  	  decode_header (current_header, &current_stat_info,
  			 &current_format, 1);

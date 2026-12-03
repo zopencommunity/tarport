@@ -1,8 +1,8 @@
 diff --git a/src/tar.h b/src/tar.h
-index 7ae3ca6..6a449d8 100644
+index 7ae3ca6..b5f9c69 100644
 --- a/src/tar.h
 +++ b/src/tar.h
-@@ -374,6 +374,13 @@ struct tar_stat_info
+@@ -374,6 +374,14 @@ struct tar_stat_info
  
    /* Exclusion list */
    struct exclist *exclude_list;
@@ -12,6 +12,7 @@ index 7ae3ca6..6a449d8 100644
 +  unsigned short zos_ccsid;     /* Coded Character Set ID */
 +  unsigned int zos_txtflag;     /* Text flag */
 +  unsigned int zos_genvalue;    /* General value (APF, program control, etc.) */
++  bool zos_tag_present;         /* ZOS.ccsid/ZOS.txtflag were present */
 +#endif
  };
  
