@@ -1,0 +1,36 @@
+diff --git a/src/buffer.c b/src/buffer.c
+index 12a0579..96ec1ea 100644
+--- a/src/buffer.c
++++ b/src/buffer.c
+@@ -21,6 +21,10 @@
+ 
+ #include <system.h>
+ 
++#ifdef __MVS__
++#include <zos-io.h>
++#endif
++
+ #include <signal.h>
+ 
+ #include <closeout.h>
+@@ -836,6 +840,20 @@ _open_archive (enum access_mode wanted_access)
+ 
+   get_archive_status (wanted_access, backed_up_flag);
+ 
++#ifdef __MVS__
++  /* Archives contain binary data.  zoslib tags newly-created files as
++     ASCII text (CCSID 819) by default, which makes EBCDIC programs such
++     as /bin/tar run the data through auto-conversion and corrupt it.
++     Disable auto-conversion for this descriptor and, when we own the
++     archive, persist a binary tag so other tools read it raw too.  */
++  if (0 <= archive)
++    {
++      __disableautocvt (archive);
++      if (wanted_access == ACCESS_WRITE || wanted_access == ACCESS_UPDATE)
++        __setfdbinary (archive);
++    }
++#endif
++
+   switch (wanted_access)
+     {
+     case ACCESS_READ:

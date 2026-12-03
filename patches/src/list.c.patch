@@ -1,0 +1,64 @@
+diff --git a/src/list.c b/src/list.c
+index 4e73819..b273f31 100644
+--- a/src/list.c
++++ b/src/list.c
+@@ -164,6 +164,35 @@ transform_stat_info (int typeflag, struct tar_stat_info *stat_info)
+ 
+ /* Main loop for reading an archive.  */
+ 
++#ifdef __MVS__
++/* Some IBM tar extended formats (USTAR with -X and OS390 with -S) store
++   bookkeeping entries interleaved with the real members.  They are not
++   regular archive members and should be skipped while reading.  */
++static bool zos_ibm_summary_seen;
++
++static bool
++zos_is_ibm_summary_member (void)
++{
++  char typeflag = current_header->header.typeflag;
++  char const *name = current_stat_info.file_name;
++
++  if ((typeflag == 'S' || typeflag == 'T')
++      && name && strstr (name, "IBMOS390_USTAR_SUMMARY") != NULL)
++    {
++      zos_ibm_summary_seen = true;
++      return true;
++    }
++
++  /* IBM's extended formats append an empty-name member right before the
++     final type 'T' summary.  Skip it once we know this is such an
++     archive.  */
++  if (zos_ibm_summary_seen && (!name || !*name))
++    return true;
++
++  return false;
++}
++#endif
++
+ void
+ read_and (void (*do_something) (void))
+ {
+@@ -174,6 +203,9 @@ read_and (void (*do_something) (void))
+   base64_init ();
+   name_gather ();
+ 
++#ifdef __MVS__
++  zos_ibm_summary_seen = false;
++#endif
+ 
+   open_archive (ACCESS_READ);
+   do
+@@ -195,6 +227,13 @@ read_and (void (*do_something) (void))
+ 	     Ensure incoming names are null terminated.  */
+ 	  decode_header (current_header, &current_stat_info,
+ 			 &current_format, 1);
++#ifdef __MVS__
++	  if (zos_is_ibm_summary_member ())
++	    {
++	      skip_member ();
++	      continue;
++	    }
++#endif
+ 	  if (! name_match (current_stat_info.file_name)
+ 	      || (TIME_OPTION_INITIALIZED (newer_mtime_option)
+ 		  /* FIXME: We get mtime now, and again later; this causes

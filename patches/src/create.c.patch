@@ -1,0 +1,67 @@
+diff --git a/src/create.c b/src/create.c
+index d20178c..33bb680 100644
+--- a/src/create.c
++++ b/src/create.c
+@@ -361,6 +361,14 @@ gid_substitute (bool *negative)
+ static bool
+ gid_to_chars (gid_t v, char *p, size_t s)
+ {
++#ifdef __MVS__
++  /* z/OS gid values frequently exceed the 7-octal-digit field available in
++     v7 and ustar headers.  Substituting a representable value keeps the
++     archive usable instead of failing the whole operation.  */
++  if ((archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
++      && (uintmax_t) v > MAX_VAL_WITH_DIGITS (s - 1, LG_8))
++    v = 0;
++#endif
+   return to_chars (v < 0, (uintmax_t) v, sizeof v, gid_substitute, p, s, "gid_t");
+ }
+ 
+@@ -447,6 +455,12 @@ uid_substitute (bool *negative)
+ static bool
+ uid_to_chars (uid_t v, char *p, size_t s)
+ {
++#ifdef __MVS__
++  /* See gid_to_chars.  */
++  if ((archive_format == V7_FORMAT || archive_format == USTAR_FORMAT)
++      && (uintmax_t) v > MAX_VAL_WITH_DIGITS (s - 1, LG_8))
++    v = 0;
++#endif
+   return to_chars (v < 0, (uintmax_t) v, sizeof v, uid_substitute, p, s, "uid_t");
+ }
+ 
+@@ -895,6 +909,20 @@ start_header (struct tar_stat_info *st)
+ 	TIME_TO_CHARS (st->ctime.tv_sec, header->oldgnu_header.ctime);
+       }
+ 
++#ifdef __MVS__
++  /* Store z/OS file tag attributes in a POSIX extended header.  GNU
++     format archives use their own extended-header encoding, which would
++     introduce extra pseudo-members and shift the position of every
++     subsequent member (breaking, among other things, multi-volume and
++     checkpoint accounting).  */
++  if (archive_format == POSIX_FORMAT)
++    {
++      xheader_store ("ZOS.ccsid", st, NULL);
++      xheader_store ("ZOS.txtflag", st, NULL);
++      xheader_store ("ZOS.genvalue", st, NULL);
++    }
++#endif
++
+   header->header.typeflag = archive_format == V7_FORMAT ? AREGTYPE : REGTYPE;
+ 
+   switch (archive_format)
+@@ -1687,6 +1715,13 @@ dump_file0 (struct tar_stat_info *st, char const *name, char const *p)
+   st->mtime = get_stat_mtime (&st->stat);
+   st->ctime = get_stat_ctime (&st->stat);
+ 
++#ifdef __MVS__
++  /* Capture z/OS file tag attributes */
++  st->zos_ccsid = st->stat.st_tag.ft_ccsid;
++  st->zos_txtflag = st->stat.st_tag.ft_txtflag;
++  st->zos_genvalue = st->stat.st_genvalue;
++#endif
++
+ #ifdef S_ISHIDDEN
+   if (S_ISHIDDEN (st->stat.st_mode))
+     {
